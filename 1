@@ -1,0 +1,269 @@
+import streamlit as st
+from neo4j import GraphDatabase
+from mistralai import Mistral
+import json
+import networkx as nx
+import plotly.graph_objects as go
+import matplotlib.pyplot as plt
+
+
+# Инициализация
+@st.cache_resource
+def init_neo4j():
+    uri = st.secrets.get("NEO4J_URI", "bolt://localhost:7687")
+    username = st.secrets.get("NEO4J_USERNAME", "neo4j")
+    password = st.secrets.get("NEO4J_PASSWORD", "password")
+    try:
+        return GraphDatabase.driver(uri, auth=(username, password))
+    except:
+        return None
+
+
+@st.cache_resource
+def init_mistral():
+    api_key = st.secrets.get("MISTRAL_API_KEY", "your_key")
+    try:
+        return Mistral(api_key=api_key)
+    except:
+        return None
+
+
+# Запросы к Neo4j
+def run_query(tx, query, params=None):
+    return [record.data() for record in tx.run(query, params or {})]
+
+
+def get_all_movies(driver):
+    with driver.session() as session:
+        query = """
+        MATCH (m:Movie)
+        RETURN m.id as id, m.title as title,
+               m.overview as overview, m.release_date as release_date,
+               m.vote_average as rating, m.popularity as popularity,
+               m.genre as genre
+        LIMIT 100
+        """
+        return session.execute_read(run_query, query)
+
+
+def get_semantic_recs(driver, movie_id, limit=5):
+    with driver.session() as session:
+        query = """
+        MATCH (m:Movie {id: $movie_id})-[s:SEMANTICALLY_SIMILAR]-(rec:Movie)
+        RETURN rec.id as id, rec.title as title,
+               COALESCE(s.similarity_score, 0) as score
+        LIMIT $limit
+        """
+        return session.execute_read(run_query, query, {"movie_id": movie_id, "limit": limit})
+
+
+def get_graph_data(driver, limit=20):
+    """Получает данные для визуализации графа"""
+    with driver.session() as session:
+        # Получаем фильмы и их связи
+        query = """
+        MATCH (m1:Movie)-[r:SEMANTICALLY_SIMILAR]-(m2:Movie)
+        WHERE r.similarity_score > 0.7
+        RETURN m1.id as id1, m1.title as title1,
+               m2.id as id2, m2.title as title2,
+               r.similarity_score as weight
+        LIMIT $limit
+        """
+        return session.execute_read(run_query, query, {"limit": limit})
+
+
+# Функция для создания графа
+def create_similarity_graph(graph_data):
+    """Создает визуализацию графа схожести фильмов"""
+    G = nx.Graph()
+
+    for record in graph_data:
+        node1 = record['id1']
+        node2 = record['id2']
+        weight = record.get('weight', 0) or 0
+
+        # Добавляем узлы с атрибутами
+        if not G.has_node(node1):
+            G.add_node(node1, label=record.get('title1', str(node1)))
+        if not G.has_node(node2):
+            G.add_node(node2, label=record.get('title2', str(node2)))
+
+        # Добавляем ребро с весом
+        if weight > 0:
+            G.add_edge(node1, node2, weight=weight)
+
+    return G
+
+
+def plot_interactive_graph(G):
+    """Создает интерактивный граф с Plotly"""
+    if len(G.nodes()) == 0:
+        return None
+
+    # Позиционирование узлов
+    pos = nx.spring_layout(G, k=1, iterations=50)
+
+    # Координаты узлов
+    node_x = []
+    node_y = []
+    node_text = []
+
+    for node in G.nodes():
+        x, y = pos[node]
+        node_x.append(x)
+        node_y.append(y)
+        label = G.nodes[node].get('label', str(node))
+        node_text.append(f"{label}")
+
+    # Координаты ребер
+    edge_x = []
+    edge_y = []
+
+    for edge in G.edges():
+        x0, y0 = pos[edge[0]]
+        x1, y1 = pos[edge[1]]
+        edge_x.extend([x0, x1, None])
+        edge_y.extend([y0, y1, None])
+
+    # Создаем линии ребер
+    edge_trace = go.Scatter(
+        x=edge_x, y=edge_y,
+        line=dict(width=0.5, color='#888'),
+        hoverinfo='none',
+        mode='lines')
+
+    # Создаем узлы
+    node_trace = go.Scatter(
+        x=node_x, y=node_y,
+        mode='markers+text',
+        text=node_text,
+        textposition="top center",
+        hoverinfo='text',
+        marker=dict(
+            showscale=True,
+            colorscale='YlGnBu',
+            size=15,
+            color=[],
+            line_width=2))
+
+    fig = go.Figure(data=[edge_trace, node_trace],
+                    layout=go.Layout(
+                        title='Граф семантических связей между фильмами',
+                        titlefont_size=16,
+                        showlegend=False,
+                        hovermode='closest',
+                        margin=dict(b=20, l=5, r=5, t=40),
+                        xaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
+                        yaxis=dict(showgrid=False, zeroline=False, showticklabels=False)))
+
+    return fig
+
+
+# AI функции
+def analyze_with_mistral(client, movie_title, recs):
+    if not client:
+        return "Mistral не доступен"
+    try:
+        recs_str = ", ".join([f"{r['title']} (сходство: {r.get('score') or 0:.2f})" for r in recs])
+
+        response = client.chat.complete(
+            model="mistral-small-latest",
+            messages=[{
+                "role": "user",
+                "content": f"Проанализируй фильм '{movie_title}' и его рекомендации: {recs_str}. \
+                          Напиши краткий анализ (2-3 предложения) почему эти фильмы рекомендованы."
+            }]
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        return f"Ошибка AI: {str(e)}"
+
+
+# Основное приложение
+def main():
+    st.title("🎬 Фильмы + Mistral AI + Граф связей")
+
+    driver = init_neo4j()
+    mistral = init_mistral()
+
+    if not driver:
+        st.error("Нет подключения к Neo4j")
+        return
+
+    movies = get_all_movies(driver)
+    if not movies:
+        st.warning("Нет фильмов в базе")
+        return
+
+    # Вкладки
+    tab1, tab2 = st.tabs(["Рекомендации", "Граф связей"])
+
+    with tab1:
+        # Выбор фильма
+        movie_titles = [m['title'] for m in movies]
+        selected = st.selectbox("Выберите фильм:", movie_titles)
+
+        # Находим ID выбранного
+        movie_id = next((m['id'] for m in movies if m['title'] == selected), None)
+
+        if movie_id:
+            # Получаем рекомендации
+            recs = get_semantic_recs(driver, movie_id)
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.subheader("Рекомендации:")
+                if recs:
+                    for rec in recs:
+                        score = rec.get('score')
+                        if score is None:
+                            score = 0
+                        st.write(f"📽 {rec['title']} (сходство: {score:.2f})")
+                else:
+                    st.write("Нет рекомендаций")
+
+            with col2:
+                if mistral and st.button("🤖 Анализ AI", key="analyze_btn"):
+                    with st.spinner("Анализирую..."):
+                        analysis = analyze_with_mistral(mistral, selected, recs)
+                        st.subheader("Анализ AI:")
+                        st.write(analysis)
+
+    with tab2:
+        st.subheader("Визуализация семантических связей")
+
+        # Получаем данные для графа
+        graph_data = get_graph_data(driver, limit=30)
+
+        if graph_data:
+            # Создаем граф
+            G = create_similarity_graph(graph_data)
+
+            # Статистика графа
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("Узлов (фильмов)", len(G.nodes()))
+            with col2:
+                st.metric("Связей", len(G.edges()))
+            with col3:
+                if G.edges():
+                    avg_weight = sum([G[u][v]['weight'] for u, v in G.edges()]) / len(G.edges())
+                    st.metric("Среднее сходство", f"{avg_weight:.3f}")
+
+            # Визуализация графа
+            fig = plot_interactive_graph(G)
+            if fig:
+                st.plotly_chart(fig, use_container_width=True)
+
+            # Таблица данных
+            with st.expander("Показать данные связей"):
+                for record in graph_data:
+                    st.write(
+                        f"**{record.get('title1')}** ↔ **{record.get('title2')}** (сходство: {record.get('weight', 0):.3f})")
+        else:
+            st.info("Нет данных для построения графа. Проверьте связи SEMANTICALLY_SIMILAR в базе.")
+
+
+if __name__ == "__main__":
+    main()

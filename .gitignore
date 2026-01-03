@@ -1,0 +1,125 @@
+# Streamlit secrets
+.secrets/
+.streamlit/secrets.toml
+.streamlit/config.toml
+*.toml.secret
+secrets.toml
+config.toml
+
+# Neo4j credentials
+neo4j_credentials.json
+*.neo4j
+neo4j-config/
+
+# Mistral API keys
+mistral_api_key.txt
+*.api_key
+api_keys/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Logs
+logs/
+*.log
+
+# Temp files
+*.tmp
+*.temp
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Pickle files
+*.pkl
+*.pickle
+
+# Docker
+docker-compose.yml
+Dockerfile
+.dockerignore
+
+# Testing
+.coverage
+.pytest_cache/
+.mypy_cache/
+
+# Environment variables
+.env
+.env.local
+.env.development
+.env.production
+
+# API credentials (общий паттерн)
+*credentials*
+*password*
+*secret*
+*key*
+*token*
+
+# Конфигурационные файлы с чувствительными данными
+config.json
+settings.json
+credentials.json
+
+# Документация
+docs/_build/
+
+# Кэш
+.cache/
+
+# Прочее
+*.bak
+*.backup
+*.orig
+*.rej
