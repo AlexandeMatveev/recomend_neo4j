@@ -1,0 +1,2 @@
+The project join Neo4j and LLM. I use streamlit, python, Neo4j and MistralAi.I wrote a simplified movie recommendation system I wrote a simplified movie recommendation system that makes recommendations based on the semantic similarity of movie descriptions and their genre, as well as building a graph of connections between movies and using AI to explain the similarity.  ![Uploading image.png…]()
+![Uploading image.png…]()
